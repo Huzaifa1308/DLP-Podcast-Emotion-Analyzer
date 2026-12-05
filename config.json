@@ -1,1 +1,33 @@
-{"encoder": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2", "classes": ["sad", "happy", "disgust", "surprise", "fear", "anger", "contempt", "sarcastic", "neutral", "excited", "sympathetic", "hopeful"], "model": "focal"}
+{
+    "encoder": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+    "classifier": "Weighted Logistic Regression",
+    "transcript": "transcript",
+    "training_clips": 814,
+    "classes": [
+        "anger",
+        "contempt",
+        "disgust",
+        "fear",
+        "happy",
+        "hopeful",
+        "neutral",
+        "sad",
+        "sarcastic",
+        "surprise",
+        "sympathetic"
+    ],
+    "evaluated_classes": [
+        "anger",
+        "contempt",
+        "disgust",
+        "excited",
+        "fear",
+        "happy",
+        "hopeful",
+        "neutral",
+        "sad",
+        "sarcastic",
+        "surprise",
+        "sympathetic"
+    ]
+}

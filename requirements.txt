@@ -1,8 +1,8 @@
+
 streamlit
 pandas
 numpy
+altair
 torch
-scikit-learn
-joblib
-sentence-transformers==5.1.2
-transformers==4.57.1
+transformers==4.51.3
+sentence-transformers==4.1.0

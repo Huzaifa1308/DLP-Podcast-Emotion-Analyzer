@@ -1,31 +1,280 @@
+
 import streamlit as st
 import pandas as pd
 import numpy as np
-import torch, json, joblib, time
+import altair as alt
+import json
+import time
+
 from pathlib import Path
-from torch import nn
 from sentence_transformers import SentenceTransformer
-P=Path(__file__).parent
+
+BASE = Path(__file__).parent
+
+st.set_page_config(
+    page_title="Urdu Podcast Emotion Analyzer",
+    page_icon="🎙️",
+    layout="wide"
+)
+
 @st.cache_resource
-def load():
-    c=json.loads((P/'config.json').read_text()); e=SentenceTransformer(c['encoder'],device='cpu')
-    if c['model']=='logistic': m=joblib.load(P/'model.joblib')
-    else:
-        w=torch.load(P/'model.pt',map_location='cpu',weights_only=True); m=nn.Module(); m.net=nn.Sequential(nn.Linear(w['dim'],128),nn.ReLU(),nn.Dropout(.3),nn.Linear(128,64),nn.ReLU(),nn.Linear(64,len(c['classes']))); m.net.load_state_dict({k.removeprefix('net.'):v for k,v in w['state'].items()}); m.eval()
-    return c,e,m
-st.title('Urdu Podcast Emotion Analyzer')
-f=st.file_uploader('Upload episode CSV',type='csv')
-if f:
-    d=pd.read_csv(f)
-    if not {'start_s','transcript'}<=set(d): st.error('Required columns: start_s and transcript'); st.stop()
-    d['start_s']=pd.to_numeric(d.start_s,errors='coerce')
-    if d.empty or d.start_s.isna().any() or d.transcript.fillna('').astype(str).str.strip().eq('').any(): st.error('Empty or invalid input'); st.stop()
-    start=time.time(); c,e,m=load(); bar=st.progress(0); out=[]
-    for i in range(0,len(d),16):
-        X=e.encode(d.transcript.iloc[i:i+16].astype(str).tolist(),normalize_embeddings=True)
-        if c['model']=='logistic': p=m.predict(X)
-        else:
-            with torch.no_grad(): p=np.array(c['classes'])[m.net(torch.tensor(X)).argmax(1).numpy()]
-        out.extend(p); bar.progress(min(1,(i+16)/len(d)))
-    d['predicted_emotion']=out; st.dataframe(d); st.download_button('Download predictions',d.to_csv(index=False).encode('utf-8-sig'),'predictions.csv'); st.caption(f'Elapsed: {time.time()-start:.1f} seconds (includes model loading if uncached)')
-    shares=pd.crosstab((d.start_s//300)*5,d.predicted_emotion,normalize='index'); st.line_chart(shares); timeline=pd.get_dummies(d.predicted_emotion).astype(int); timeline.index=d.start_s/60; st.scatter_chart(timeline)
+def load_model():
+
+    with open(BASE / 'config.json') as f:
+        config = json.load(f)
+
+    encoder = SentenceTransformer(
+        config['encoder'],
+        device='cpu'
+    )
+
+    weights = np.load(BASE / 'model.npz')
+
+    return encoder, weights, config
+
+
+st.title("Urdu Podcast Emotion Analyzer")
+
+st.markdown(
+    "Analyze emotions and emotional trends "
+    "in Urdu podcast transcripts."
+)
+
+with st.sidebar:
+
+    st.header("Model Information")
+
+    st.write("Encoder: Multilingual MiniLM")
+    st.write("Classifier: Weighted Logistic Regression")
+    st.write("Input: Urdu transcripts")
+    st.write("Training clips: 814")
+    st.write("Learned emotions: 11")
+
+    st.info(
+        "Academic research prototype. "
+        "Predictions may contain errors, especially "
+        "for rare emotions. Excited is not supported "
+        "by the available training labels."
+    )
+
+uploaded = st.file_uploader(
+    "Upload a podcast CSV",
+    type=['csv']
+)
+
+if uploaded is not None:
+
+    try:
+        df = pd.read_csv(uploaded)
+
+    except Exception:
+        st.error("Unable to read the CSV file.")
+        st.stop()
+
+    required = ['start_s', 'transcript']
+
+    missing = [
+        col for col in required
+        if col not in df.columns
+    ]
+
+    if missing:
+
+        st.error(
+            "Missing required columns: "
+            + ", ".join(missing)
+        )
+
+        st.stop()
+
+    if df.empty:
+
+        st.error("The uploaded CSV is empty.")
+        st.stop()
+
+    df['start_s'] = pd.to_numeric(
+        df['start_s'],
+        errors='coerce'
+    )
+
+    if (
+        df['start_s'].isna().any()
+        or not np.isfinite(df['start_s']).all()
+        or (df['start_s'] < 0).any()
+    ):
+
+        st.error(
+            "start_s must contain valid "
+            "non-negative timestamps."
+        )
+
+        st.stop()
+
+    if (
+        df['transcript'].fillna('')
+        .astype(str).str.strip().eq('').any()
+    ):
+
+        st.error("Some transcripts are empty.")
+        st.stop()
+
+    df = df.sort_values(
+        'start_s'
+    ).reset_index(drop=True)
+
+    start = time.time()
+
+    with st.spinner("Loading model..."):
+        encoder, weights, config = load_model()
+
+    texts = df['transcript'].astype(str).tolist()
+
+    progress = st.progress(0)
+
+    predictions = []
+
+    for i in range(0, len(texts), 16):
+
+        batch = texts[i:i+16]
+
+        X = encoder.encode(
+            batch,
+            normalize_embeddings=True
+        )
+
+        logits = (
+            X @ weights['coefficients'].T
+            + weights['intercept']
+        )
+
+        labels = weights['classes'][
+            np.argmax(logits, axis=1)
+        ]
+
+        predictions.extend(labels.tolist())
+
+        progress.progress(
+            min((i + 16) / len(texts), 1.0)
+        )
+
+    df['predicted_emotion'] = predictions
+
+    elapsed = time.time() - start
+
+    df['minute'] = df['start_s'] / 60
+
+    df['time_bin'] = (
+        df['minute'] // 5
+    ).astype(int) * 5
+
+    st.success("Emotion analysis completed.")
+
+    a, b, c, d = st.columns(4)
+
+    a.metric("Total Clips", len(df))
+
+    b.metric(
+        "Detected Emotions",
+        df['predicted_emotion'].nunique()
+    )
+
+    c.metric(
+        "Dominant Emotion",
+        df['predicted_emotion'].mode()[0].title()
+    )
+
+    d.metric(
+        "Processing Time",
+        f"{elapsed:.2f} s"
+    )
+
+    st.subheader("Emotion Distribution")
+
+    counts = df[
+        'predicted_emotion'
+    ].value_counts().reset_index()
+
+    counts.columns = ['Emotion', 'Clips']
+
+    distribution_chart = alt.Chart(counts).mark_bar().encode(
+        x=alt.X('Emotion:N', sort='-y'),
+        y='Clips:Q',
+        color='Emotion:N',
+        tooltip=['Emotion', 'Clips']
+    )
+
+    st.altair_chart(
+        distribution_chart,
+        use_container_width=True
+    )
+
+    st.subheader("Emotion Trends Over Time")
+
+    trends = pd.crosstab(
+        df['time_bin'],
+        df['predicted_emotion'],
+        normalize='index'
+    )
+
+    trends.index.name = 'Minute'
+
+    st.line_chart(trends)
+
+    st.caption(
+        "Emotion proportions within each "
+        "five-minute time bin."
+    )
+
+    st.subheader("Per-Clip Emotion Timeline")
+
+    timeline = alt.Chart(df).mark_circle(
+        size=55
+    ).encode(
+
+        x=alt.X(
+            'minute:Q',
+            title='Podcast Time (Minutes)'
+        ),
+
+        y=alt.Y(
+            'predicted_emotion:N',
+            title='Predicted Emotion'
+        ),
+
+        color='predicted_emotion:N',
+
+        tooltip=[
+            'minute',
+            'predicted_emotion'
+        ]
+
+    ).interactive()
+
+    st.altair_chart(
+        timeline,
+        use_container_width=True
+    )
+
+    st.subheader("Prediction Results")
+
+    st.dataframe(
+        df[
+            ['start_s', 'transcript',
+             'predicted_emotion']
+        ],
+        use_container_width=True
+    )
+
+    st.download_button(
+        "Download Predictions CSV",
+        df.to_csv(index=False).encode('utf-8-sig'),
+        file_name='predictions.csv',
+        mime='text/csv'
+    )
+
+else:
+
+    st.info(
+        "Upload a CSV containing start_s "
+        "and transcript columns to begin."
+    )
