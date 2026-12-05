@@ -1,0 +1,1 @@
+{"encoder": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2", "classes": ["sad", "happy", "disgust", "surprise", "fear", "anger", "contempt", "sarcastic", "neutral", "excited", "sympathetic", "hopeful"], "model": "focal"}
